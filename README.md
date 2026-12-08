@@ -22,38 +22,31 @@ Objectives
 Working Principle
 
 The LDR sensor detects surrounding light conditions, while PIR sensors detect movement. Arduino processes the sensor inputs and controls the LEDs accordingly.
+Code :
+// 4-Zone Automatic Smart Street Light
+// Without RTC and Manual Switch
 
-CODE:
-#include <Wire.h>
-#include <RTClib.h>
-#include <string.h>
-#include <stdio.h>
-
-RTC_DS1307 rtc;
-
-// LDR sensor
+// LDR Sensor
 const int LDR_PIN = A0;
-const int DARK_THRESHOLD = 500;
+const int DARK_THRESHOLD = 60;
 
-// 4 PIR sensors
+// PIR Sensors
 const int pirPins[] = {2, 3, 4, 5};
 
-// 4 LEDs
+// LEDs
 const int ledPins[] = {8, 9, 10, 11};
 
 const int NUM_ZONES = 4;
 
-// LED turns OFF 15 seconds after the last detected motion
+// LED OFF delay after motion stops
 const unsigned long HOLD_TIME = 15000UL;
 
+// Motion tracking
 unsigned long lastMotionTime[NUM_ZONES] = {0};
 bool zoneActive[NUM_ZONES] = {false};
 
-char commandBuffer[40];
-byte commandIndex = 0;
 
-
-// Control an individual LED
+// Control individual LED
 void setZoneLight(int zone, bool on) {
   digitalWrite(ledPins[zone], on ? HIGH : LOW);
   zoneActive[zone] = on;
@@ -69,103 +62,14 @@ void allLightsOff() {
 }
 
 
-// Display RTC time
-void printTime() {
-  DateTime now = rtc.now();
-
-  char timeText[24];
-
-  snprintf(timeText, sizeof(timeText),
-           "%04d-%02d-%02d %02d:%02d:%02d",
-           now.year(), now.month(), now.day(),
-           now.hour(), now.minute(), now.second());
-
-  Serial.print("RTC time: ");
-  Serial.println(timeText);
-}
-
-
-// Process Serial Monitor commands
-void processCommand(char *cmd) {
-  if (strcmp(cmd, "TIME") == 0) {
-    printTime();
-    return;
-  }
-
-  if (strcmp(cmd, "HELP") == 0) {
-    Serial.println("SET YYYY-MM-DD HH:MM:SS");
-    Serial.println("TIME");
-    Serial.println("HELP");
-    return;
-  }
-
-  int y, mo, d, h, mi, s;
-
-  if (sscanf(cmd, "SET %d-%d-%d %d:%d:%d",
-             &y, &mo, &d, &h, &mi, &s) == 6) {
-
-    if (y < 2000 || y > 2099 ||
-        mo < 1 || mo > 12 ||
-        d < 1 || d > 31 ||
-        h < 0 || h > 23 ||
-        mi < 0 || mi > 59 ||
-        s < 0 || s > 59) {
-      Serial.println("Invalid date/time.");
-      return;
-    }
-
-    rtc.adjust(DateTime(y, mo, d, h, mi, s));
-
-    Serial.println("RTC time updated!");
-    printTime();
-    return;
-  }
-
-  Serial.println("Unknown command. Type HELP.");
-}
-
-
-// Read commands from Serial Monitor
-void readSerialCommands() {
-  while (Serial.available() > 0) {
-    char c = Serial.read();
-
-    if (c == '\n' || c == '\r') {
-      if (commandIndex > 0) {
-        commandBuffer[commandIndex] = '\0';
-        processCommand(commandBuffer);
-        commandIndex = 0;
-      }
-    }
-    else if (commandIndex < sizeof(commandBuffer) - 1) {
-      commandBuffer[commandIndex++] = c;
-    }
-    else {
-      commandIndex = 0;
-      Serial.println("Command too long.");
-    }
-  }
-}
-
-
 void setup() {
+
   Serial.begin(9600);
-  Wire.begin();
 
-  // Initialize RTC
-  if (!rtc.begin()) {
-    Serial.println("RTC not found! Check SDA/SCL.");
-    while (true) {}
-  }
-
-  // Set RTC to compilation time only if it has stopped
-  if (!rtc.isrunning()) {
-    rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
-  }
-
+  // Initialize LDR
   pinMode(LDR_PIN, INPUT);
 
-  // Initialize sensors and LEDs
+  // Initialize PIR sensors and LEDs
   for (int i = 0; i < NUM_ZONES; i++) {
     pinMode(pirPins[i], INPUT);
     pinMode(ledPins[i], OUTPUT);
@@ -174,82 +78,78 @@ void setup() {
   allLightsOff();
 
   Serial.println();
-  Serial.println("4-Zone Smart Street Light Ready!");
-  Serial.println("Type HELP for RTC commands.");
+  Serial.println("Automatic Smart Street Light Ready!");
+  Serial.println("RTC and Manual Switch Not Required.");
   Serial.println("Allow PIR sensors to stabilize.");
-
-  printTime();
 }
 
 
 void loop() {
-  readSerialCommands();
 
-  DateTime now = rtc.now();
-
-  int hourNow = now.hour();
-  int minuteNow = now.minute();
-
-  // Schedule: 6 PM to 6 AM
-  bool scheduledTime = (hourNow >= 18 || hourNow < 6);
-
-  // Read LDR
+  // Read LDR value
   int lightValue = analogRead(LDR_PIN);
 
-  // Assumes higher LDR reading means darkness
+  // Higher reading means darkness
   bool isNight = (lightValue > DARK_THRESHOLD);
 
-  // Street lights operate only during scheduled nighttime
-  if (!scheduledTime || !isNight) {
+  // Daytime: Turn all LEDs OFF
+  if (!isNight) {
+
     allLightsOff();
+
   }
+
+  // Nighttime: Activate PIR-based lighting
   else {
-    // Control each zone independently
+
     for (int i = 0; i < NUM_ZONES; i++) {
 
-      bool motion = (digitalRead(pirPins[i]) == HIGH);
+      bool motion =
+        (digitalRead(pirPins[i]) == HIGH);
 
       if (motion) {
-        // Record latest motion time and turn LED ON
+
+        // Record latest motion
         lastMotionTime[i] = millis();
+
+        // Turn corresponding LED ON
         setZoneLight(i, true);
+
       }
+
       else {
-        // If no motion for 15 seconds, turn LED OFF
+
+        // Turn LED OFF after 15 seconds
+        // without motion
         if (zoneActive[i] &&
             millis() - lastMotionTime[i] >= HOLD_TIME) {
+
           setZoneLight(i, false);
+
         }
       }
     }
   }
 
-  // Debug information every second
+
+  // Serial monitoring every second
   static unsigned long lastPrint = 0;
 
   if (millis() - lastPrint >= 1000UL) {
+
     lastPrint = millis();
 
-    Serial.print("Time: ");
-
-    if (hourNow < 10) Serial.print('0');
-    Serial.print(hourNow);
-    Serial.print(':');
-
-    if (minuteNow < 10) Serial.print('0');
-    Serial.print(minuteNow);
-
-    Serial.print(" | Schedule: ");
-    Serial.print(scheduledTime ? "ON" : "OFF");
-
-    Serial.print(" | LDR: ");
+    Serial.print("LDR: ");
     Serial.print(lightValue);
+
+    Serial.print(" | Environment: ");
+    Serial.print(isNight ? "DARK" : "BRIGHT");
 
     Serial.print(" | PIR: ");
 
     for (int i = 0; i < NUM_ZONES; i++) {
       Serial.print(digitalRead(pirPins[i]));
-      Serial.print(' ');
+      Serial.print(" ");
     }
 
     Serial.print("| LEDs: ");
@@ -263,4 +163,3 @@ void loop() {
 
   delay(20);
 }
-
